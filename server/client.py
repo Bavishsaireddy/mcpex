@@ -12,6 +12,8 @@ import asyncio
 import json
 import logging
 import os
+import sys
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,6 +23,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
+
+sys.path.insert(0, os.path.dirname(__file__))
+import db
 
 log = logging.getLogger("mcp-client")
 
@@ -44,6 +49,7 @@ class ChatSession:
     groq: Groq
     mcp: ClientSession
     tools: list[dict[str, Any]]
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     messages: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self):
@@ -52,6 +58,9 @@ class ChatSession:
     async def send(self, user_text: str) -> str:
         """Send a user message, resolve any tool calls, return the final answer."""
         self.messages.append({"role": "user", "content": user_text})
+        await db.save_message(self.session_id, "user", user_text)
+
+        tools_used: list[dict[str, Any]] = []
 
         for _ in range(MAX_TOOL_ROUNDS):
             response = self.groq.chat.completions.create(
@@ -65,12 +74,18 @@ class ChatSession:
             self.messages.append(msg.model_dump())
 
             if not msg.tool_calls:
-                return msg.content or ""
+                answer = msg.content or ""
+                await db.save_message(
+                    self.session_id, "assistant", answer,
+                    tools_used=tools_used or None,
+                )
+                return answer
 
             for tc in msg.tool_calls:
                 name = tc.function.name
                 args = json.loads(tc.function.arguments)
                 log.info("Tool call: %s(%s)", name, args)
+                tools_used.append({"tool": name, "args": args})
 
                 result = await self.mcp.call_tool(name, args)
                 text = result.content[0].text if result.content else "No result"
@@ -102,6 +117,8 @@ async def main():
         command="uv",
         args=["run", "--with", "mcp", "mcp", "run", SERVER_SCRIPT],
     )
+
+    await db.init_db()
 
     async with stdio_client(server_params) as (read, write):
         async with ClientSession(read, write) as session:
@@ -135,6 +152,7 @@ async def main():
                     log.exception("Error processing query")
                     print(f"\n[Error] {exc}\n")
 
+    await db.close_db()
     print("Goodbye.")
 
 

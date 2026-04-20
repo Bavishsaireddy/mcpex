@@ -12,6 +12,8 @@ import asyncio
 import json
 import logging
 import os
+import sys
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,6 +31,9 @@ from rich.text import Text
 from rich.theme import Theme
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
+
+sys.path.insert(0, os.path.dirname(__file__))
+import db
 
 log = logging.getLogger("mcp-client-rich")
 
@@ -65,6 +70,7 @@ class ChatSession:
     groq: Groq
     mcp: ClientSession
     tools: list[dict[str, Any]]
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     messages: list[dict[str, Any]] = field(default_factory=list)
     on_tool_call: Any = None
     on_tool_result: Any = None
@@ -74,6 +80,9 @@ class ChatSession:
 
     async def send(self, user_text: str) -> str:
         self.messages.append({"role": "user", "content": user_text})
+        await db.save_message(self.session_id, "user", user_text)
+
+        tools_used: list[dict[str, Any]] = []
 
         for _ in range(MAX_TOOL_ROUNDS):
             response = self.groq.chat.completions.create(
@@ -87,11 +96,17 @@ class ChatSession:
             self.messages.append(msg.model_dump())
 
             if not msg.tool_calls:
-                return msg.content or ""
+                answer = msg.content or ""
+                await db.save_message(
+                    self.session_id, "assistant", answer,
+                    tools_used=tools_used or None,
+                )
+                return answer
 
             for tc in msg.tool_calls:
                 name = tc.function.name
                 args = json.loads(tc.function.arguments)
+                tools_used.append({"tool": name, "args": args})
 
                 if self.on_tool_call:
                     self.on_tool_call(name, args)
@@ -166,11 +181,13 @@ def show_tool_result(name: str, text: str):
     ))
 
 
-def show_answer(text: str):
+def show_answer(text: str, saved: bool = True):
     console.print()
+    subtitle = "[dim]Saved to history[/]" if saved else None
     console.print(Panel(
         Markdown(text),
         title="[success]Assistant[/]",
+        subtitle=subtitle,
         border_style="green",
         padding=(1, 2),
     ))
@@ -200,6 +217,8 @@ async def main():
         command="uv",
         args=["run", "--with", "mcp", "mcp", "run", SERVER_SCRIPT],
     )
+
+    await db.init_db()
 
     with Live(Spinner("dots", text="Connecting to weather server…", style="cyan"), console=console, transient=True):
         ctx = stdio_client(server_params)
@@ -243,6 +262,7 @@ async def main():
 
     finally:
         await ctx.__aexit__(None, None, None)
+        await db.close_db()
 
     console.print("[dim]  Goodbye.[/dim]\n")
 
