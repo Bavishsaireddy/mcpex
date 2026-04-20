@@ -1,0 +1,6 @@
+{
+    "name": "weather",
+    "version": "1.0",
+    "api_base": "https://api.weather.gov",
+    "user_agent": "weather-mcp/1.0"
+}

@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Environment / secrets
+.env
+.env.*
+
+# Lock file (optional — remove this line if you want to commit uv.lock)
+uv.lock
+
+# OS files
+.DS_Store
+Thumbs.db
