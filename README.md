@@ -8,11 +8,12 @@ A weather server and client built on the [Model Context Protocol (MCP)](https://
 mcpex/
 ├── server/
 │   ├── weather.py       # MCP server — tools & resources
+│   ├── db.py            # Async PostgreSQL layer (history + cache)
 │   ├── client.py        # Interactive chat client
 │   ├── clientsee.py     # Rich terminal UI client
 │   └── clientstdio.py   # Pipe-friendly stdin/stdout client
 ├── pyproject.toml
-└── .env                 # API keys (not committed)
+└── .env                 # API keys & DB connection (not committed)
 ```
 
 ## Setup
@@ -21,11 +22,29 @@ mcpex/
 uv sync
 ```
 
-Create a `.env` file in the project root with your API key:
+Create a `.env` file in the project root:
 
 ```
 groq_api_key=your_key_here
+DATABASE_URL=postgresql://localhost:5432/mcpex
 ```
+
+Create the PostgreSQL database:
+
+```bash
+createdb mcpex
+```
+
+Tables are created automatically on first run.
+
+## Why PostgreSQL
+
+This project uses PostgreSQL as its persistence layer because it provides a solid foundation to build on as the project grows:
+
+- **Chat history** — every query and response is logged with session IDs, making it possible to review past conversations, build analytics, or add user accounts later.
+- **API response caching** — NWS responses are cached with a 15-minute TTL, reducing redundant network calls and speeding up repeated queries.
+- **Future-ready** — PostgreSQL handles structured data, full-text search, JSONB queries, geospatial extensions (PostGIS), and concurrent access out of the box. As new features are added (user preferences, saved locations, alert subscriptions, multi-user support), the database is already in place.
+- **Graceful degradation** — if PostgreSQL is unavailable, the server and clients still work normally without persistence.
 
 ## MCP Server
 
@@ -56,7 +75,7 @@ uv run python server/weather.py
 
 ## Clients
 
-All three clients connect to the weather server via stdio and use an LLM to interpret natural-language queries and decide which tools to call.
+All three clients connect to the weather server via stdio and use an LLM to interpret natural-language queries and decide which tools to call. Each client logs conversations to PostgreSQL for history tracking.
 
 ### Interactive (minimal)
 
@@ -78,6 +97,12 @@ echo "Alerts in California" | uv run python server/clientstdio.py
 
 Supports flags:
 
-- `--json-out` — emit structured JSON per response
+- `--json-out` — emit structured JSON per response (includes `session_id`)
 - `--json-in` — accept `{"q": "..."}` objects from stdin
 - `--verbose` — debug logging to stderr
+
+## Database Schema
+
+**`chat_history`** — stores every user and assistant message with session tracking and tool usage metadata.
+
+**`weather_cache`** — caches raw NWS API responses keyed by URL with automatic 15-minute expiry.

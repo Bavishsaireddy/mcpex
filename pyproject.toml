@@ -5,6 +5,7 @@ description = "MCP Weather Server & Client — NWS weather data via the Model Co
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "asyncpg>=0.30.0",
     "groq>=1.2.0",
     "httpx>=0.28.0",
     "mcp[cli]>=1.27.0",

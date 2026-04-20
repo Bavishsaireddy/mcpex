@@ -16,6 +16,10 @@ wheels/
 # Lock file (optional — remove this line if you want to commit uv.lock)
 uv.lock
 
+# Database
+*.sql.bak
+*.dump
+
 # OS files
 .DS_Store
 Thumbs.db

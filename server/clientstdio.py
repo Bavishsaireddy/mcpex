@@ -18,6 +18,7 @@ import logging
 import os
 import signal
 import sys
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,6 +28,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
+
+sys.path.insert(0, os.path.dirname(__file__))
+import db
 
 log = logging.getLogger("mcp-stdio")
 
@@ -51,6 +55,7 @@ class ChatSession:
     groq: Groq
     mcp: ClientSession
     tools: list[dict[str, Any]]
+    session_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     messages: list[dict[str, Any]] = field(default_factory=list)
     tool_trace: list[dict[str, str]] = field(default_factory=list)
 
@@ -59,6 +64,7 @@ class ChatSession:
 
     async def send(self, user_text: str) -> str:
         self.messages.append({"role": "user", "content": user_text})
+        await db.save_message(self.session_id, "user", user_text)
         self.tool_trace.clear()
 
         for _ in range(MAX_TOOL_ROUNDS):
@@ -73,7 +79,12 @@ class ChatSession:
             self.messages.append(msg.model_dump())
 
             if not msg.tool_calls:
-                return msg.content or ""
+                answer = msg.content or ""
+                await db.save_message(
+                    self.session_id, "assistant", answer,
+                    tools_used=self.tool_trace.copy() or None,
+                )
+                return answer
 
             for tc in msg.tool_calls:
                 name = tc.function.name
@@ -155,6 +166,8 @@ async def main():
         args=["run", "--with", "mcp", "mcp", "run", SERVER_SCRIPT],
     )
 
+    await db.init_db()
+
     async with stdio_client(server_params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as session:
             await session.initialize()
@@ -195,12 +208,15 @@ async def main():
 
                 if args.json_out:
                     _emit_json({
+                        "session_id": chat.session_id,
                         "query": query,
                         "answer": answer,
                         "tools_used": chat.tool_trace.copy(),
                     })
                 else:
                     _emit_plain(answer)
+
+    await db.close_db()
 
 
 if __name__ == "__main__":

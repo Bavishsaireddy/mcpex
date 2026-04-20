@@ -14,10 +14,18 @@ Resources:
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 import httpx
+from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
+
+load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
+
+import sys
+sys.path.insert(0, os.path.dirname(__file__))
+import db
 
 log = logging.getLogger("weather-mcp")
 
@@ -42,11 +50,17 @@ async def _get_client() -> httpx.AsyncClient:
 
 
 async def nws_get(url: str) -> dict[str, Any]:
-    """Perform a GET against the NWS API; raises on failure."""
+    """Perform a GET against the NWS API with DB caching; raises on failure."""
+    await db.init_db()
+    cached = await db.get_cached(url)
+    if cached is not None:
+        return cached
     client = await _get_client()
     response = await client.get(url)
     response.raise_for_status()
-    return response.json()
+    data = response.json()
+    await db.set_cached(url, data)
+    return data
 
 
 # ---------------------------------------------------------------------------
